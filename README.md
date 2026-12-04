@@ -1,4 +1,4 @@
-# The Persina Home
+# Home Hub
 
 A family hub web app with a Flask backend. The backend acts as an API gateway: the browser only talks to
 this app, and this app forwards requests to the microservices.
@@ -6,10 +6,17 @@ this app, and this app forwards requests to the microservices.
 | Service | Folder | URL |
 |---|---|---|
 | Hub (this app) | `Main Program` | `http://localhost:5001` |
-| Calendar Microservice | `Calendar Microservice` | `http://localhost:8000` |
-| Flight Tracker Microservice | `FlightMicroservice/Flight-Tracker-Microservice` | `http://127.0.0.1:5002` |
+| Calendar Microservice | `Calendar Microservice` | `http://localhost:5011` |
+| Flight Tracker Microservice | `FlightMicroservice/Flight-Tracker-Microservice` | `http://127.0.0.1:5021` |
+| Weather Microservice | `Weather-Microservice` | `http://127.0.0.1:5031` |
+| Headlines Microservice | `Headlines-Microservice` | `http://127.0.0.1:5041` |
+| Remote View Microservice | `Remote-View-Microservice` | `http://127.0.0.1:5051`, plus MediaMTX for the video |
 
 Requires Python 3.10+. Each service runs in its own terminal.
+
+The home screen is laid out for an iPad on its side (landscape, about 1133×744 to 1366×1024): the date, weather, calendar, cameras, and headlines all fit on one screen without scrolling. The headlines card shows as many headlines as fit in it.
+
+
 
 ## Hub setup
 
@@ -18,13 +25,15 @@ cd "Main Program"
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # then set your home's coordinates in .env
+cp .env.example .env   # then set your home's coordinates, city, and country in .env
 python app.py
 ```
 
 Open `http://localhost:5001`.
 
 ## Calendar Microservice setup
+
+
 
 ```bash
 cd "Calendar Microservice"
@@ -33,6 +42,8 @@ python app.py
 ```
 
 The hub uses the `persinaj` calendar (`data/events/persinaj.json`).
+
+
 
 ## Flight Tracker setup
 
@@ -47,10 +58,10 @@ pip install -r requirements.txt
 python app.py
 ```
 
-The service starts on `http://127.0.0.1:5002`. To check that it's running:
+The service starts on `http://127.0.0.1:5021`. To check that it's running:
 
 ```bash
-curl http://127.0.0.1:5002/health
+curl http://127.0.0.1:5021/health
 # {"status": "ok"}
 ```
 
@@ -58,18 +69,129 @@ With the Flight Tracker and the hub both running, the hub exposes:
 
 | Hub route | What it returns |
 |---|---|
-| `GET /api/flights/near` | Aircraft within 25 nautical miles of the hub, as `{"count": N, "aircraft": [...]}`. Optional `?lat=`, `?lon=`, and `?radius=` (1–100 nm) override the defaults. |
 | `GET /api/flights/overhead` | Airborne flights within 8 nm of the hub along the ground, at any altitude, closest first, with origin and destination. Shown in the home screen banner. |
-| `GET /api/flights/<callsign>` | One aircraft by callsign, e.g. `/api/flights/ual123`. Returns 404 if no aircraft matches. |
 
-To try it: `curl http://localhost:5001/api/flights/near`
+To try it: `curl http://localhost:5001/api/flights/overhead`
 
-Routes come from the free [adsbdb.com](https://www.adsbdb.com) database, since ADS-B position data
-doesn't include them. Airlines reuse flight numbers across legs, so a route is only shown when the
-aircraft is actually between its two airports; otherwise the banner shows "Route unknown".
+Routes come from the free [adsbdb.com](https://www.adsbdb.com) database, since ADS-B doesn't include them. Airlines reuse flight numbers across legs, so a route is only shown when the aircraft is actually between its two airports; otherwise the banner shows "Route unknown".
 
-If the Flight Tracker isn't running, these routes return `503` with
+If the Flight Tracker isn't running, this route returns `503` with
 `{"error": "Flight service is unavailable"}`.
+
+
+
+## Weather Microservice setup
+
+The Weather Microservice uses REST Countries and Geoapify to find the city, and Open-Meteo for the weather, so it needs an internet connection and two API keys. Create `Weather-Microservice/.env` with:
+
+```bash
+GEOAPIFY_API_KEY=your-geoapify-key
+REST_COUNTRIES_API_KEY=your-rest-countries-key
+```
+
+Then start it:
+
+```bash
+cd Weather-Microservice
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+
+The service starts on `http://127.0.0.1:5031`. To check that it's running:
+
+```bash
+curl http://127.0.0.1:5031/health
+# {"service": "weather-microservice", "status": "ok"}
+```
+
+With the Weather Microservice and the hub both running, the hub exposes:
+
+| Hub route | What it returns |
+|---|---|
+| `GET /api/weather` | Current weather for `HUB_CITY`, `HUB_COUNTRY` in Fahrenheit: `temperature`, today's `high` and `low`, `precipitation` (inches), `precipitation_probability`, and `updated_at`. |
+
+To try it: `curl http://localhost:5001/api/weather`
+
+If the Weather Microservice isn't running, this route returns `503` with `{"error": "Weather service is unavailable"}`. If its API keys are missing, it returns `500` with `{"error": "GEOAPIFY_API_KEY is missing from .env."}`.
+
+
+
+## Headlines Microservice setup
+
+The Headlines Microservice reads RSS feeds (BBC, NPR, and others), so it needs an internet connection.
+No API key is required.
+
+```bash
+cd Headlines-Microservice
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+
+The service starts on `http://127.0.0.1:5041`. To check that it's running:
+
+```bash
+curl http://127.0.0.1:5041/health
+# {"service": "headlines-microservice", "status": "ok"}
+```
+
+With the Headlines Microservice and the hub both running, the hub exposes:
+
+| Hub route | What it returns |
+|---|---|
+| `GET /api/headlines` | Up to 15 of the newest headlines (`HEADLINE_LIMIT`) across `HEADLINE_TOPICS` (US news, world news, tech, science), as `{"headlines": [...], "failed": [...]}`. Each headline has `title`, `link`, `summary`, `published`, `source`, and `topic`. `failed` lists topics whose feed couldn't be read. Repeated titles are dropped. |
+
+To try it: `curl http://localhost:5001/api/headlines`
+
+If the Headlines Microservice isn't running, this route returns `503` with
+`{"error": "Headlines service is unavailable"}`.
+
+## Remote View Microservice setup
+
+The Remote View Microservice lists cameras and hands out watch links. The video itself comes from
+MediaMTX, which runs next to it. Follow `Remote-View-Microservice/README.md` to create its `.venv` and
+its `.env` (which sets `API_TOKEN`), then start MediaMTX and the service in two terminals:
+
+```bash
+cd Remote-View-Microservice
+./run_mediamtx.sh
+```
+
+```bash
+cd Remote-View-Microservice
+source .venv/bin/activate
+python app.py
+```
+
+The service starts on `http://127.0.0.1:5051`. Copy its `API_TOKEN` into `REMOTE_VIEW_API_TOKEN` in
+`Main Program/.env`; the hub sends it with every request. To check that the service is running:
+
+```bash
+curl http://127.0.0.1:5051/health
+# {"service": "remote-view-microservice", "status": "ok"}
+```
+
+With the Remote View Microservice and the hub both running, the hub exposes:
+
+| Hub route | What it returns |
+|---|---|
+| `GET /api/cameras` | Every camera as `[{"id", "name", "online", "webrtc_url", "hls_url"}]`. |
+
+To try it: `curl http://localhost:5001/api/cameras`
+
+The hub page keeps a player connected to every camera for as long as it is open, even while the
+Remote view is closed. MediaMTX keeps an on-demand camera like `test_camera` running while it has a
+viewer, so the cameras show "Streaming" a few seconds after the hub loads and "View cameras" opens
+straight onto live video. If the Remote View Microservice isn't running, this route returns `503` with
+`{"error": "Remote view service is unavailable"}`. If the tokens don't match, it returns `401`.
+
+The browser plays the stream straight from MediaMTX's `webrtc_url`. Because the hub calls the
+service at `127.0.0.1`, those links point at `127.0.0.1` too, which only works in a browser on the same
+computer. To watch from the iPad, set `STREAM_HOST` in `Remote-View-Microservice/.env` to this
+computer's LAN address and restart both MediaMTX and the service.
 
 ## Configuration
 
@@ -78,11 +200,27 @@ is ignored by git so your home's location stays private. `.env.example` is the t
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `MAIN_PROGRAM_PORT` | `5001` | Port the hub runs on |
+| `CALENDAR_SERVICE_PORT` | — | Calendar Microservice port, e.g. `5011` |
+| `FLIGHT_SERVICE_PORT` | — | Flight Tracker port, e.g. `5021` |
+| `WEATHER_SERVICE_PORT` | — | Weather Microservice port, e.g. `5031` |
+| `HEADLINES_SERVICE_PORT` | — | Headlines Microservice port, e.g. `5041` |
+| `REMOTE_VIEW_SERVICE_PORT` | — | Remote View Microservice port, e.g. `5051` |
+| `CALENDAR_SERVICE_URL` | required | Calendar Microservice address, e.g. `http://127.0.0.1:${CALENDAR_SERVICE_PORT}` |
+| `FLIGHT_SERVICE_URL` | required | Flight Tracker address, e.g. `http://127.0.0.1:${FLIGHT_SERVICE_PORT}` |
+| `WEATHER_SERVICE_URL` | required | Weather Microservice address, e.g. `http://127.0.0.1:${WEATHER_SERVICE_PORT}` |
+| `HEADLINES_SERVICE_URL` | required | Headlines Microservice address, e.g. `http://127.0.0.1:${HEADLINES_SERVICE_PORT}` |
+| `REMOTE_VIEW_SERVICE_URL` | required | Remote View Microservice address, e.g. `http://127.0.0.1:${REMOTE_VIEW_SERVICE_PORT}` |
+| `REMOTE_VIEW_API_TOKEN` | required | Must match `API_TOKEN` in `Remote-View-Microservice/.env` |
 | `HUB_LATITUDE` | required | Center of the flight search |
 | `HUB_LONGITUDE` | required | Center of the flight search |
-| `CALENDAR_SERVICE_URL` | `http://localhost:8000` | Calendar Microservice address |
+| `HUB_CITY` | required | City for the weather, e.g. `New York` |
+| `HUB_COUNTRY` | required | Country for the weather, e.g. `United States` |
 | `CALENDAR_ID` | `persinaj` | Which calendar the hub reads and writes |
-| `FLIGHT_SERVICE_URL` | `http://127.0.0.1:5002` | Flight Tracker address |
+
+The hub sends requests to each microservice's `*_SERVICE_URL`. In `.env.example` those URLs are built
+from the `*_SERVICE_PORT` values with `${...}`, so each port only needs to be set once. Each port has to
+match the port set in that microservice's own `app.py`.
 
 The hub's time zone is Eastern (`HUB_TIMEZONE = "America/New_York"` in `app.py`), which handles the
 switch between EST and EDT automatically.
