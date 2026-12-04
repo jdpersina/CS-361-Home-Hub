@@ -3,6 +3,17 @@ const UNDO_MS = Number(document.body.dataset.undoSeconds) * 1000;
 const MAX_CHIPS_PER_DAY = 2;
 const FLIGHT_REFRESH_MS = 30000;
 const FLIGHT_SCROLL_PX_PER_SECOND = 40;
+const WEATHER_REFRESH_MS = 10 * 60000;
+// The headlines service caches each feed for 10 minutes, so polling faster gains nothing.
+const HEADLINES_REFRESH_MS = 10 * 60000;
+const CAMERA_REFRESH_MS = 30000;
+const CAMERA_START_MS = 4000;
+const TOPIC_LABELS = {
+  us_news: 'U.S.',
+  world_news: 'World',
+  tech: 'Tech',
+  science: 'Science',
+};
 
 const state = {
   events: [],
@@ -10,6 +21,9 @@ const state = {
   month: null,            // { year, month } with month 0-11
   selected: '',           // "YYYY-MM-DD"
   selectedEventId: null,  // uid of the event tapped in the day panel
+  headlines: [],
+  cameras: null,          // list from /api/cameras, or null when the service can't be reached
+  selectedCameraId: null, // id of the camera shown in the remote view
 };
 
 // Dates
@@ -72,11 +86,11 @@ async function request(url, options) {
 }
 
 async function loadEvents() {
-  return await request('/api/events');
+  return request('/api/events');
 }
 
 async function createEvent(fields) {
-  return await request('/api/events', {
+  return request('/api/events', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(fields),
@@ -188,6 +202,306 @@ function flightMessage(text) {
   li.textContent = text;
   return li;
 }
+
+// Weather card
+// Like the flight banner, failures show in the card instead of the error toast.
+async function refreshWeather() {
+  let weather = null;
+  try {
+    weather = await request('/api/weather');
+  } catch {}
+  renderWeather(weather);
+}
+
+function renderWeather(w) {
+  const show = (id, text) => { document.getElementById(id).textContent = text; };
+  if (w === null) {
+    show('weather-place', 'Weather unavailable');
+    show('weather-temp', '--°');
+    show('weather-high-low', '');
+    show('weather-precip', '');
+    return;
+  }
+  const degrees = t => `${Math.round(t)}°`;
+  show('weather-place', w.city);
+  show('weather-temp', degrees(w.temperature));
+  show('weather-high-low', `H ${degrees(w.high)}  ·  L ${degrees(w.low)}`);
+  show('weather-precip', w.precipitation_probability == null
+    ? `${w.precipitation} in precipitation`
+    : `${w.precipitation_probability}% chance of precipitation`);
+}
+
+// Headlines card
+// Like the weather card, failures show in the card instead of the error toast.
+async function refreshHeadlines() {
+  let result = null;
+  try {
+    result = await request('/api/headlines');
+  } catch {}
+  renderHeadlines(result);
+}
+
+function renderHeadlines(result) {
+  const updated = document.getElementById('headlines-updated');
+  const list = document.getElementById('headline-list');
+
+  if (result === null) {
+    // Keep showing the last headlines that loaded, if any.
+    updated.textContent = state.headlines.length
+      ? 'Headlines unavailable · showing earlier stories'
+      : 'Headlines unavailable';
+    if (!state.headlines.length) list.replaceChildren();
+    return;
+  }
+
+  state.headlines = result.headlines;
+  const time = new Date().toLocaleTimeString('en-US', {
+    hour: 'numeric', minute: '2-digit', timeZone: HUB_TIMEZONE,
+  });
+  const missing = result.failed.map(topicLabel);
+  updated.textContent = missing.length
+    ? `Updated ${time} · ${missing.join(', ')} unavailable`
+    : `Updated ${time}`;
+
+  if (result.headlines.length === 0) {
+    list.replaceChildren(emptyItem('No headlines right now'));
+    return;
+  }
+  list.replaceChildren(...result.headlines.map((h, index) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'headline';
+    item.dataset.index = index;
+    item.append(
+      textSpan('headline-title', h.title),
+      textSpan('headline-meta', headlineMeta(h)),
+    );
+    const li = document.createElement('li');
+    li.appendChild(item);
+    return li;
+  }));
+  fitHeadlines();
+}
+
+// The card fills the rest of the screen, so show as many headlines as fit in it.
+function fitHeadlines() {
+  const card = document.getElementById('headlines-card');
+  const items = [...document.getElementById('headline-list').children];
+  items.forEach(li => { li.hidden = false; });
+  for (const li of items.reverse()) {
+    if (card.scrollHeight <= card.clientHeight) break;
+    li.hidden = true;
+  }
+}
+
+window.addEventListener('resize', fitHeadlines);
+
+function topicLabel(topic) {
+  return TOPIC_LABELS[topic] ?? topic;
+}
+
+function headlineMeta(h) {
+  return [h.source, topicLabel(h.topic), timeAgo(h.published)].filter(Boolean).join(' · ');
+}
+
+function timeAgo(iso) {
+  if (!iso) return '';
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: HUB_TIMEZONE });
+}
+
+const headlineDialog = document.getElementById('dlg-headline');
+
+function openHeadlineDialog(h) {
+  document.getElementById('headline-detail-meta').textContent = headlineMeta(h);
+  document.getElementById('dlg-headline-title').textContent = h.title;
+  document.getElementById('headline-detail-summary').textContent = h.summary || 'No summary available.';
+  const link = document.getElementById('headline-detail-link');
+  link.href = h.link;
+  link.hidden = !h.link;
+  headlineDialog.showModal();
+}
+
+document.getElementById('headline-list').addEventListener('click', event => {
+  const item = event.target.closest('.headline');
+  if (item) openHeadlineDialog(state.headlines[item.dataset.index]);
+});
+document.getElementById('btn-headline-close').addEventListener('click', () => headlineDialog.close());
+
+// Cameras
+// Failures show in the cameras card and remote view instead of the error toast.
+async function refreshCameras() {
+  try {
+    state.cameras = await request('/api/cameras');
+  } catch {
+    state.cameras = null;
+  }
+  renderCameraSummary();
+  renderPlayers();
+  if (!document.getElementById('view-cameras').hidden) renderRemoteView();
+}
+
+function onlineCount() {
+  return state.cameras.filter(c => c.online).length;
+}
+
+function cameraStatus(camera) {
+  return camera.online ? 'Streaming' : 'Not streaming';
+}
+
+function renderCameraSummary() {
+  const status = document.getElementById('cameras-status');
+  const list = document.getElementById('camera-summary');
+  document.getElementById('btn-open-cameras').disabled = !state.cameras?.length;
+
+  if (state.cameras === null) {
+    status.textContent = 'Remote view unavailable';
+    list.replaceChildren();
+    return;
+  }
+  if (state.cameras.length === 0) {
+    status.textContent = 'No cameras set up';
+    list.replaceChildren();
+    return;
+  }
+  status.textContent = `${state.cameras.length} ${state.cameras.length === 1 ? 'camera' : 'cameras'} · ` +
+    `${onlineCount()} streaming`;
+  list.replaceChildren(...state.cameras.map(c => {
+    const li = document.createElement('li');
+    li.className = `camera-summary-item ${c.online ? 'is-online' : ''}`;
+    li.append(textSpan('camera-name', c.name), textSpan('camera-state', cameraStatus(c)));
+    return li;
+  }));
+}
+
+function selectedCamera() {
+  return state.cameras?.find(c => c.id === state.selectedCameraId);
+}
+
+function renderRemoteView() {
+  document.getElementById('cameras-header-date').textContent =
+    formatDate(state.today, { weekday: 'long', month: 'long', day: 'numeric' });
+
+  if (!selectedCamera()) state.selectedCameraId = state.cameras?.[0]?.id ?? null;
+  renderCameraList();
+  renderViewer();
+}
+
+function renderCameraList() {
+  const list = document.getElementById('camera-list');
+  if (!state.cameras?.length) {
+    list.replaceChildren(emptyItem(state.cameras === null ? 'Remote view unavailable' : 'No cameras set up'));
+    return;
+  }
+  list.replaceChildren(...state.cameras.map(c => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `camera-item ${c.online ? 'is-online' : ''}`;
+    item.dataset.id = c.id;
+    item.setAttribute('aria-pressed', c.id === state.selectedCameraId);
+    item.append(textSpan('camera-name', c.name), textSpan('camera-state', cameraStatus(c)));
+    const li = document.createElement('li');
+    li.appendChild(item);
+    return li;
+  }));
+}
+
+// Every camera keeps a player connected for as long as the hub is open, even
+// while the remote view is closed. MediaMTX keeps an on-demand camera running
+// while it has a viewer, so the remote view opens on a stream that is already playing.
+function renderPlayers() {
+  // Keep the players when the service can't be reached: MediaMTX may still be serving them.
+  if (state.cameras === null) return;
+
+  const frame = document.getElementById('viewer-frame');
+  const ids = new Set(state.cameras.map(c => c.id));
+  frame.querySelectorAll('iframe').forEach(player => {
+    if (!ids.has(player.dataset.id)) player.remove();
+  });
+
+  const missing = state.cameras.filter(c => !cameraPlayer(c.id));
+  missing.forEach(c => frame.appendChild(createPlayer(c)));
+  // Pick up the new status once the cameras have had a moment to start.
+  if (missing.length) setTimeout(refreshCameras, CAMERA_START_MS);
+}
+
+function cameraPlayer(id) {
+  return document.querySelector(`#viewer-frame iframe[data-id="${CSS.escape(id)}"]`);
+}
+
+function createPlayer(camera) {
+  const player = document.createElement('iframe');
+  player.dataset.id = camera.id;
+  player.title = `${camera.name} live view`;
+  player.src = camera.webrtc_url;
+  player.allow = 'autoplay; fullscreen; picture-in-picture';
+  player.hidden = camera.id !== state.selectedCameraId;
+  return player;
+}
+
+// Shows the selected camera's player. The players stay connected, so switching
+// cameras or refreshing the status never restarts a stream.
+function renderViewer() {
+  const camera = selectedCamera();
+  const message = document.getElementById('viewer-message');
+
+  document.getElementById('viewer-title').textContent = camera?.name ?? 'No camera';
+  document.getElementById('viewer-status').textContent = camera ? cameraStatus(camera) : '';
+  document.getElementById('viewer-status').classList.toggle('is-online', Boolean(camera?.online));
+  document.querySelectorAll('#viewer-frame iframe').forEach(player => {
+    player.hidden = player.dataset.id !== camera?.id;
+  });
+
+  if (!camera) {
+    message.textContent = state.cameras === null
+      ? 'The remote view service is unavailable. Check that it and MediaMTX are running.'
+      : 'No cameras are set up.';
+    message.hidden = false;
+    return;
+  }
+
+  message.hidden = true;
+}
+
+// Reconnects the selected camera's player, for when its stream is stuck.
+function reloadPlayer() {
+  const camera = selectedCamera();
+  const player = camera && cameraPlayer(camera.id);
+  if (!player) return;
+  player.replaceWith(createPlayer(camera));
+  setTimeout(refreshCameras, CAMERA_START_MS);
+}
+
+// Like the calendar, the remote view is a layer on top of the home view.
+function openCameras() {
+  renderRemoteView();
+  document.getElementById('view-home').inert = true;
+  document.getElementById('view-cameras').hidden = false;
+}
+
+// The players stay connected after closing, so the cameras keep streaming.
+function closeCameras() {
+  document.getElementById('view-cameras').hidden = true;
+  document.getElementById('view-home').inert = false;
+}
+
+document.getElementById('btn-open-cameras').addEventListener('click', openCameras);
+document.getElementById('btn-cameras-home').addEventListener('click', closeCameras);
+document.getElementById('btn-refresh-cameras').addEventListener('click', async () => {
+  await refreshCameras();
+  reloadPlayer();
+});
+document.getElementById('camera-list').addEventListener('click', event => {
+  const item = event.target.closest('.camera-item');
+  if (!item) return;
+  state.selectedCameraId = item.dataset.id;
+  renderCameraList();
+  renderViewer();
+});
 
 // Calendar view
 function renderCalendar() {
@@ -418,8 +732,7 @@ addForm.addEventListener('submit', async event => {
     addDialog.close();
   }
 
-  state.events = await loadEvents();
-  renderTodayList();
+  await refresh();
   selectDate(created.start.slice(0, 10));
 });
 
@@ -499,9 +812,14 @@ async function start() {
 
   refreshFlights();
   setInterval(refreshFlights, FLIGHT_REFRESH_MS);
+  refreshWeather();
+  setInterval(refreshWeather, WEATHER_REFRESH_MS);
+  refreshHeadlines();
+  setInterval(refreshHeadlines, HEADLINES_REFRESH_MS);
+  refreshCameras();
+  setInterval(refreshCameras, CAMERA_REFRESH_MS);
 
-  state.events = await loadEvents();
-  renderTodayList();
+  await refresh();
 }
 
 start();

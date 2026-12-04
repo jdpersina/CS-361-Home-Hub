@@ -12,10 +12,12 @@
   <main id="app">
     {% include "views/home.html" %}
     {% include "views/calendar.html" %}
+    {% include "views/cameras.html" %}
   </main>
 
   {% include "dialogs/add_event.html" %}
   {% include "dialogs/delete_event.html" %}
+  {% include "dialogs/headline.html" %}
 
   <div id="toast" role="status" aria-live="polite" hidden></div>
 </body>

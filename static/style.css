@@ -11,7 +11,9 @@
     --dan:   #60a5fa;
     --liv: #2dd4bf;
     --leo:   #f59e0b;
-    --mia:   #f472b6;
+    --sarah: #f472b6;
+
+    --online: #2dd4bf;  /* camera streaming */
   }
   [hidden] {
     display: none !important;
@@ -20,51 +22,202 @@
     background-color: var(--bg);
     color: var(--text);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-    padding: 40px;
+    margin: 0;
+    padding: 32px;
   }
+  /* settings intended for landscape touchscreen clients */
   #view-home {
+    box-sizing: border-box;
+    min-height: calc(100dvh - 64px);
     display: grid;
-    grid-template-columns: 2fr 1fr;
-    gap: 24px;
-  } 
-  #home-header {
-    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      "header  header   header"
+      "date    calendar headlines"
+      "weather cameras  headlines";
+    gap: 20px;
+    /* room for the flight banner pinned to the bottom */
+    padding-bottom: 80px;
   }
-  #calendar-card, #date-card {
+  #home-header {
+    grid-area: header;
+  }
+  #home-header > * {
+    margin: 0;
+  }
+  #home-brand {
+    margin-bottom: 4px;
+  }
+  #calendar-card, #date-card, #weather-card, #headlines-card, #cameras-card {
     background-color: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 32px;
+    padding: 24px;
   }
   #calendar-card {
-    grid-column: 1 / 2;
+    grid-area: calendar;
+    display: flex;
+    flex-direction: column;
+
+    h2 {
+        margin: 0 0 4px;
+    }
+    #today-count {
+        margin: 0;
+        font-size: 14px;
+        color: var(--muted);
+    }
+    #today-events {
+        margin: 12px 0 16px;
+        padding-left: 20px;
+    }
+  }
+  #btn-open-calendar {
+    margin-top: auto;
+    align-self: flex-start;
   }
   #date-card {
-    grid-column: 2 / 3;
+    grid-area: date;
     background-color: var(--accent);
-    
+
+    p {
+        margin: 0;
+    }
     #date-month-year {
         font-size: 24px;
         font-weight: 600;
         margin-bottom: 8px;
     }
-    #date-weekday {
+    #date-day, #date-weekday {
         font-size: 40px;
-        font-weight: 400;
-        margin-bottom: 8px;
-    }
-    #date-day {
-        font-size: 40px;
-        font-weight: 400;
         margin-bottom: 8px;
     }
 
+  }
+  #weather-card {
+    grid-area: weather;
+
+    #weather-card-heading {
+        margin: 0 0 4px;
+    }
+    p {
+        margin: 0;
+    }
+    #weather-place, #weather-precip {
+        font-size: 14px;
+        color: var(--muted);
+    }
+    #weather-temp {
+        font-size: 56px;
+        margin: 8px 0 4px;
+    }
+    #weather-high-low {
+        margin-bottom: 8px;
+    }
+  }
+
+  #headlines-card {
+    grid-area: headlines;
+    contain: size;
+    overflow: hidden;
+  }
+  #cameras-card {
+    grid-area: cameras;
+    display: flex;
+    flex-direction: column;
+  }
+  #headlines-card, #cameras-card {
+    h2 {
+        margin: 0 0 4px;
+    }
+    > p {
+        margin: 0 0 16px;
+        font-size: 14px;
+        color: var(--muted);
+    }
+    ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+  }
+  #view-home .headline {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 9px 0;
+    font: inherit;
+    color: var(--text);
+    text-align: left;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    cursor: pointer;
+  }
+  .headline-title {
+    font-weight: 600;
+  }
+  .headline-meta {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  #camera-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 24px !important;
+  }
+  /* Status dot: filled teal while streaming, empty ring otherwise */
+  .camera-summary-item {
+    display: grid;
+    grid-template-columns: 10px 1fr;
+    column-gap: 10px;
+    align-items: center;
+  }
+  .camera-summary-item::before {
+    content: "";
+    grid-row: span 2;
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--muted);
+    border-radius: 999px;
+  }
+  .camera-summary-item.is-online::before {
+    border-color: var(--online);
+    background-color: var(--online);
+  }
+  .camera-name {
+    font-weight: 600;
+  }
+  .camera-state {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  #btn-open-cameras {
+    margin-top: auto;
+    align-self: flex-start;
+  }
+
+  /* Home card buttons match the calendar's primary buttons */
+  #btn-open-calendar, #btn-open-cameras {
+    font: inherit;
+    color: var(--text);
+    background-color: var(--accent);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 16px;
+    cursor: pointer;
+  }
+  #btn-open-cameras:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   /* Flight banner, pinned to the bottom of the home view */
-  #view-home {
-    padding-bottom: 96px;
-  }
   #flight-banner {
     position: fixed;
     left: 0;
@@ -158,7 +311,7 @@
   }
   #calendar-header-date {
     grid-column: 2;
-    grid-row: 1 / span 3;
+    grid-row: 1 / span 2;
     color: var(--muted);
   }
   #month-panel, #day-panel {
@@ -282,7 +435,7 @@
   .member-dan   { --chip: var(--dan); }
   .member-liv { --chip: var(--liv); }
   .member-leo   { --chip: var(--leo); }
-  .member-mia   { --chip: var(--mia); }
+  .member-sarah { --chip: var(--sarah); }
 
   #selected-date {
     margin-top: 0;
@@ -320,6 +473,137 @@
   }
   .day-event-title {
     font-weight: 600;
+  }
+
+  /* Remote view: full-screen layer over the home view */
+  #view-cameras {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    overflow-y: auto;
+    padding: 40px;
+    background-color: var(--bg);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      "header header"
+      "viewer cameras"
+      "viewer actions";
+    gap: 24px;
+  }
+  #cameras-header {
+    grid-area: header;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  #cameras-header > * {
+    grid-column: 1;
+    margin: 0;
+  }
+  #cameras-header-date {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    color: var(--muted);
+  }
+  #viewer-panel, #camera-panel {
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+  }
+  #viewer-panel {
+    grid-area: viewer;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+  }
+  #viewer-header {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  #viewer-title {
+    margin: 0;
+  }
+  #viewer-status {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  #viewer-status.is-online {
+    color: var(--online);
+  }
+  #viewer-frame {
+    flex: 1 1 0;
+    min-height: 320px;
+    display: grid;
+    place-items: center;
+    background-color: #000;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  #viewer-frame iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+  #viewer-message {
+    max-width: 36ch;
+    padding: 24px;
+    text-align: center;
+    color: var(--muted);
+  }
+  #camera-panel {
+    grid-area: cameras;
+  }
+  #camera-panel-heading {
+    margin-top: 0;
+  }
+  #camera-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  #cameras-actions {
+    grid-area: actions;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #view-cameras button {
+    font: inherit;
+    color: var(--text);
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 16px;
+    cursor: pointer;
+  }
+  /* Same shape as an event in the calendar's day panel, colored by status */
+  #view-cameras .camera-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 12px;
+    text-align: left;
+    border: none;
+    border-left: 4px solid var(--border);
+    border-radius: 0 12px 12px 0;
+    background-color: transparent;
+  }
+  #view-cameras .camera-item.is-online {
+    border-left-color: var(--online);
+  }
+  #view-cameras .camera-item[aria-pressed="true"] {
+    background-color: var(--border);
   }
 
   /* Dialogs */
@@ -413,6 +697,27 @@
     color: var(--muted);
   }
 
+  #headline-detail-meta {
+    margin: 0 0 8px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  #headline-detail h2 {
+    margin: 0 0 12px;
+  }
+  #headline-detail-summary {
+    margin: 0 0 20px;
+    line-height: 1.5;
+  }
+  #headline-detail-link {
+    color: var(--text);
+    text-decoration: none;
+    background-color: var(--accent);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 16px;
+  }
+
   /* Undo toast, above the calendar layer and the flight banner */
   #toast {
     position: fixed;
@@ -428,12 +733,4 @@
     border: 1px solid var(--border);
     border-radius: 18px;
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.4);
-  }
-
-  @media (max-width: 900px) {
-    #view-calendar {
-      grid-template-columns: 1fr;
-      grid-template-rows: none;
-      grid-template-areas: "header" "month" "day" "actions";
-    }
   }
