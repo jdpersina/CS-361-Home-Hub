@@ -8,6 +8,9 @@ const WEATHER_REFRESH_MS = 10 * 60000;
 const HEADLINES_REFRESH_MS = 10 * 60000;
 const CAMERA_REFRESH_MS = 30000;
 const CAMERA_START_MS = 4000;
+const BILLS_REFRESH_MS = 5 * 60000;
+const BILL_SOON_DAYS = 7;
+const BILLS_PER_MONTH = { weekly: 52 / 12, monthly: 1, yearly: 1 / 12 };
 const TOPIC_LABELS = {
   us_news: 'U.S.',
   world_news: 'World',
@@ -24,6 +27,8 @@ const state = {
   headlines: [],
   cameras: null,          // list from /api/cameras, or null when the service can't be reached
   selectedCameraId: null, // id of the camera shown in the remote view
+  bills: null,            // list from /api/expenses, or null when the service can't be reached
+  selectedBillId: null,
 };
 
 // Dates
@@ -280,21 +285,26 @@ function renderHeadlines(result) {
     li.appendChild(item);
     return li;
   }));
-  fitHeadlines();
+  fitList('headline-list', 'headlines-card');
 }
 
-// The card fills the rest of the screen, so show as many headlines as fit in it.
-function fitHeadlines() {
-  const card = document.getElementById('headlines-card');
-  const items = [...document.getElementById('headline-list').children];
+// The headlines and bills cards fill the rest of the screen, so show as many items as fit.
+function fitList(listId, boxId = listId) {
+  const box = document.getElementById(boxId);
+  const items = [...document.getElementById(listId).children];
   items.forEach(li => { li.hidden = false; });
   for (const li of items.reverse()) {
-    if (card.scrollHeight <= card.clientHeight) break;
+    if (box.scrollHeight <= box.clientHeight) break;
     li.hidden = true;
   }
 }
 
-window.addEventListener('resize', fitHeadlines);
+const fitObserver = new ResizeObserver(() => {
+  fitList('headline-list', 'headlines-card');
+  fitList('bill-summary');
+});
+fitObserver.observe(document.getElementById('headlines-card'));
+fitObserver.observe(document.getElementById('bill-summary'));
 
 function topicLabel(topic) {
   return TOPIC_LABELS[topic] ?? topic;
@@ -501,6 +511,178 @@ document.getElementById('camera-list').addEventListener('click', event => {
   state.selectedCameraId = item.dataset.id;
   renderCameraList();
   renderViewer();
+});
+
+// Bills
+async function refreshBills() {
+  try {
+    state.bills = await request('/api/expenses');
+  } catch {
+    state.bills = null;
+  }
+  renderBillSummary();
+  if (!document.getElementById('view-bills').hidden) renderBills();
+}
+
+async function createBill(fields) {
+  return request('/api/expenses', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields),
+  });
+}
+
+async function payBill(id, dueDate) {
+  return request(`/api/expenses/${id}/payments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dueDate }),
+  });
+}
+
+function formatMoney(amount) {
+  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+}
+
+function totalOf(bills, share = () => 1) {
+  return bills.reduce((sum, b) => sum + Number(b.amount) * share(b), 0);
+}
+
+function isOverdue(bill) {
+  return bill.next_due_date < state.today;
+}
+
+function billDue(bill) {
+  if (isOverdue(bill)) return `Overdue since ${formatDate(bill.next_due_date, { month: 'short', day: 'numeric' })}`;
+  if (bill.next_due_date === state.today) return 'Due today';
+  return `Due ${formatDate(bill.next_due_date, { weekday: 'short', month: 'short', day: 'numeric' })}`;
+}
+
+function billsDueSoon() {
+  const end = toISODate(addDays(parseDate(state.today), BILL_SOON_DAYS));
+  return state.bills.filter(b => b.next_due_date < end);
+}
+
+function selectedBill() {
+  return state.bills?.find(b => b.id === state.selectedBillId);
+}
+
+function billItem(b, element) {
+  const item = document.createElement(element);
+  item.className = `bill-item ${isOverdue(b) ? 'is-overdue' : ''}`;
+  item.append(
+    textSpan('bill-name', `${b.name} · ${formatMoney(Number(b.amount))}`),
+    textSpan('bill-due', billDue(b)),
+  );
+  return item;
+}
+
+function renderBillSummary() {
+  const status = document.getElementById('bills-status');
+  if (state.bills === null) status.textContent = 'Bills unavailable';
+  else if (state.bills.length === 0) status.textContent = 'No bills set up';
+  else status.textContent = `${formatMoney(totalOf(billsDueSoon()))} due this week`;
+  document.getElementById('bill-summary').replaceChildren(...(state.bills ?? []).map(b => billItem(b, 'li')));
+  fitList('bill-summary');
+}
+
+function renderBills() {
+  document.getElementById('bills-header-date').textContent =
+    formatDate(state.today, { weekday: 'long', month: 'long', day: 'numeric' });
+  if (!selectedBill()) state.selectedBillId = null;
+  document.getElementById('btn-add-bill').disabled = state.bills === null;
+  document.getElementById('btn-pay-bill').disabled = state.selectedBillId === null;
+  document.getElementById('bills-due-week').textContent = state.bills ? formatMoney(totalOf(billsDueSoon())) : '--';
+  document.getElementById('bills-per-month').textContent =
+    state.bills ? formatMoney(totalOf(state.bills, b => BILLS_PER_MONTH[b.billing_frequency])) : '--';
+
+  const list = document.getElementById('bill-list');
+  if (!state.bills?.length) {
+    list.replaceChildren(emptyItem(state.bills === null
+      ? 'The expenses service is unavailable. Check that it is running.'
+      : 'No bills yet. Add one to start tracking it.'));
+    return;
+  }
+  list.replaceChildren(...state.bills.map(b => {
+    const item = billItem(b, 'button');
+    item.type = 'button';
+    item.dataset.id = b.id;
+    item.setAttribute('aria-pressed', b.id === state.selectedBillId);
+    const li = document.createElement('li');
+    li.appendChild(item);
+    return li;
+  }));
+}
+
+function openBills() {
+  state.selectedBillId = null;
+  renderBills();
+  document.getElementById('view-home').inert = true;
+  document.getElementById('view-bills').hidden = false;
+}
+
+function closeBills() {
+  document.getElementById('view-bills').hidden = true;
+  document.getElementById('view-home').inert = false;
+}
+
+document.getElementById('btn-open-bills').addEventListener('click', openBills);
+document.getElementById('btn-bills-home').addEventListener('click', closeBills);
+document.getElementById('bill-list').addEventListener('click', event => {
+  const item = event.target.closest('.bill-item');
+  if (!item) return;
+  const id = Number(item.dataset.id);
+  state.selectedBillId = id === state.selectedBillId ? null : id;
+  renderBills();
+});
+
+// Add bill dialog
+const addBillDialog = document.getElementById('dlg-add-bill');
+const addBillForm = document.getElementById('form-add-bill');
+
+document.getElementById('btn-add-bill').addEventListener('click', () => {
+  addBillForm.reset();
+  addBillForm.elements.dueDate.value = state.today;
+  addBillDialog.showModal();
+});
+document.getElementById('btn-bill-cancel').addEventListener('click', () => addBillDialog.close());
+
+addBillForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const saveButton = document.getElementById('btn-bill-save');
+  saveButton.disabled = true;
+
+  let created;
+  try {
+    created = await createBill(Object.fromEntries(new FormData(addBillForm)));
+  } finally {
+    saveButton.disabled = false;
+    addBillDialog.close();
+  }
+
+  state.selectedBillId = created.id;
+  await refreshBills();
+});
+
+// Mark paid dialog: the service can't undo a payment, so it asks first
+const payDialog = document.getElementById('dlg-pay-bill');
+
+document.getElementById('btn-pay-bill').addEventListener('click', () => {
+  const b = selectedBill();
+  document.getElementById('pay-bill-name').textContent = b.name;
+  document.getElementById('pay-bill-amount').textContent = `${formatMoney(Number(b.amount))} · ${b.billing_frequency}`;
+  document.getElementById('pay-bill-due').textContent = billDue(b);
+  payDialog.showModal();
+});
+document.getElementById('btn-pay-cancel').addEventListener('click', () => payDialog.close());
+
+document.getElementById('btn-pay-confirm').addEventListener('click', async () => {
+  const b = selectedBill();
+  payDialog.close();
+  const { expense } = await payBill(b.id, b.next_due_date);
+  showToast(`Paid “${b.name}” · next due ${formatDate(expense.next_due_date, { month: 'short', day: 'numeric' })}`);
+  state.selectedBillId = null;
+  await refreshBills();
 });
 
 // Calendar view
@@ -786,11 +968,15 @@ function showUndoToast(e) {
   toastTimer = setTimeout(hideToast, UNDO_MS);
 }
 
-function showErrorToast(message) {
-  toast.replaceChildren(textSpan('toast-message', `Error: ${message}`));
+function showToast(message) {
+  toast.replaceChildren(textSpan('toast-message', message));
   toast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hideToast, UNDO_MS);
+}
+
+function showErrorToast(message) {
+  showToast(`Error: ${message}`);
 }
 
 // Any failed request that isn't handled elsewhere ends up here.
@@ -818,6 +1004,8 @@ async function start() {
   setInterval(refreshHeadlines, HEADLINES_REFRESH_MS);
   refreshCameras();
   setInterval(refreshCameras, CAMERA_REFRESH_MS);
+  refreshBills();
+  setInterval(refreshBills, BILLS_REFRESH_MS);
 
   await refresh();
 }
