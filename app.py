@@ -6,6 +6,7 @@ from pathlib import Path
 import math
 import os
 import requests
+import time
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -24,6 +25,8 @@ HUB_LONGITUDE = float(os.environ["HUB_LONGITUDE"])
 OVERHEAD_LIMIT = 12
 # Ground distance from the hub that counts as overhead, at any altitude.
 OVERHEAD_RADIUS_NM = 8
+# adsb.lol allows 500 requests a day, so the hub asks it at most every 4 minutes.
+OVERHEAD_CACHE_SECONDS = 240
 EARTH_RADIUS_NM = 3440
 # How far off the straight line between its airports a plane can be before
 # its looked-up route is assumed to belong to a different leg of that flight number.
@@ -43,9 +46,11 @@ HEADLINE_LIMIT = 15
 HEADLINES_TIMEOUT_SECONDS = 5 * len(HEADLINE_TOPICS) + 5
 REMOTE_VIEW_SERVICE_URL = os.environ["REMOTE_VIEW_SERVICE_URL"]
 REMOTE_VIEW_API_TOKEN = os.environ["REMOTE_VIEW_API_TOKEN"]
+EXPENSES_SERVICE_URL = os.environ["EXPENSES_SERVICE_URL"]
 
 # callsign -> route dict, or None when adsbdb doesn't know the callsign
 route_cache = {}
+overhead_cache = {"fetched": -math.inf, "result": None}
 
 def call_service(name, method, url, timeout=10, **kwargs):
     """
@@ -92,6 +97,12 @@ def remote_view_service(path, **kwargs):
     """
     return call_service("Remote view", "GET", f"{REMOTE_VIEW_SERVICE_URL}{path}",
                         headers={"Authorization": f"Bearer {REMOTE_VIEW_API_TOKEN}"}, **kwargs)
+
+def expenses_service(method, path, **kwargs):
+    """
+    Send a request to the recurring expenses service and return its JSON and status code.
+    """
+    return call_service("Expenses", method, f"{EXPENSES_SERVICE_URL}{path}", **kwargs)
 
 def airport(info):
     return {
@@ -208,11 +219,14 @@ def flights_overhead():
     """
     Airborne flights over the hub at any altitude, closest first, for the home screen banner.
     """
-    result, status = flight_service("/aircraft/near", params={
-        "lat": HUB_LATITUDE,
-        "lon": HUB_LONGITUDE,
-        "radius": OVERHEAD_RADIUS_NM,
-    })
+    if time.monotonic() - overhead_cache["fetched"] >= OVERHEAD_CACHE_SECONDS:
+        overhead_cache["fetched"] = time.monotonic()
+        overhead_cache["result"] = flight_service("/aircraft/near", params={
+            "lat": HUB_LATITUDE,
+            "lon": HUB_LONGITUDE,
+            "radius": OVERHEAD_RADIUS_NM,
+        })
+    result, status = overhead_cache["result"]
     if status != 200:
         return jsonify(result), status
 
@@ -280,6 +294,31 @@ def latest_headlines():
 def list_cameras():
     cameras, status = remote_view_service("/api/cameras")
     return jsonify(cameras), status
+
+## Expenses routes ##
+@app.get("/api/expenses")
+def list_expenses():
+    expenses, status = expenses_service("GET", "/expenses")
+    return jsonify(expenses), status
+
+@app.post("/api/expenses")
+def add_expense():
+    form = request.get_json()
+    expense, status = expenses_service("POST", "/expenses", json={
+        "name": form["name"].strip(),
+        "amount": form["amount"],
+        "billing_frequency": form["frequency"],
+        "next_due_date": form["dueDate"],
+    })
+    return jsonify(expense), status
+
+@app.post("/api/expenses/<int:expense_id>/payments")
+def pay_expense(expense_id):
+    form = request.get_json()
+    result, status = expenses_service("POST", f"/expenses/{expense_id}/payments", json={
+        "due_date": form["dueDate"],
+    })
+    return jsonify(result), status
 
 if __name__ == "__main__":
     app.run(debug=True, port=MAIN_PROGRAM_PORT)

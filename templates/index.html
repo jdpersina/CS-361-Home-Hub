@@ -13,11 +13,14 @@
     {% include "views/home.html" %}
     {% include "views/calendar.html" %}
     {% include "views/cameras.html" %}
+    {% include "views/bills.html" %}
   </main>
 
   {% include "dialogs/add_event.html" %}
   {% include "dialogs/delete_event.html" %}
   {% include "dialogs/headline.html" %}
+  {% include "dialogs/add_bill.html" %}
+  {% include "dialogs/pay_bill.html" %}
 
   <div id="toast" role="status" aria-live="polite" hidden></div>
 </body>

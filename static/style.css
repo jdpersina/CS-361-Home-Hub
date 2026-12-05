@@ -14,6 +14,7 @@
     --sarah: #f472b6;
 
     --online: #2dd4bf;  /* camera streaming */
+    --overdue: #f87171;
   }
   [hidden] {
     display: none !important;
@@ -31,14 +32,24 @@
     min-height: calc(100dvh - 64px);
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr);
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto 1fr;
     grid-template-areas:
       "header  header   header"
       "date    calendar headlines"
-      "weather cameras  headlines";
+      "weather cameras  headlines"
+      "bills   cameras  headlines";
     gap: 20px;
     /* room for the flight banner pinned to the bottom */
     padding-bottom: 80px;
+  }
+  /* Tighter spacing so the iPad mini fits the bills card */
+  @media (max-height: 760px) {
+    #view-home {
+      gap: 16px;
+    }
+    #view-home > article {
+      padding: 20px;
+    }
   }
   #home-header {
     grid-area: header;
@@ -49,7 +60,7 @@
   #home-brand {
     margin-bottom: 4px;
   }
-  #calendar-card, #date-card, #weather-card, #headlines-card, #cameras-card {
+  #calendar-card, #date-card, #weather-card, #headlines-card, #cameras-card, #bills-card {
     background-color: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -97,8 +108,13 @@
   }
   #weather-card {
     grid-area: weather;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 20px;
+    align-content: start;
 
     #weather-card-heading {
+        grid-column: 1 / -1;
         margin: 0 0 4px;
     }
     p {
@@ -109,11 +125,10 @@
         color: var(--muted);
     }
     #weather-temp {
+        grid-column: 1;
+        grid-row: 2 / span 3;
+        align-self: center;
         font-size: 56px;
-        margin: 8px 0 4px;
-    }
-    #weather-high-low {
-        margin-bottom: 8px;
     }
   }
 
@@ -127,7 +142,7 @@
     display: flex;
     flex-direction: column;
   }
-  #headlines-card, #cameras-card {
+  #headlines-card, #cameras-card, #bills-card {
     h2 {
         margin: 0 0 4px;
     }
@@ -190,20 +205,42 @@
     border-color: var(--online);
     background-color: var(--online);
   }
-  .camera-name {
+  .camera-name, .bill-name, .bill-total {
     font-weight: 600;
   }
-  .camera-state {
+  .camera-state, .bill-due, .bill-total-label {
     font-size: 14px;
     color: var(--muted);
   }
-  #btn-open-cameras {
+  .is-overdue .bill-due {
+    color: var(--overdue);
+  }
+  #btn-open-cameras, #btn-open-bills {
     margin-top: auto;
     align-self: flex-start;
   }
 
+  #bills-card {
+    grid-area: bills;
+    display: flex;
+    flex-direction: column;
+  }
+  /* The list takes the space the heading and button leave */
+  #bill-summary {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .bill-item {
+    display: flex;
+    flex-direction: column;
+  }
+
   /* Home card buttons match the calendar's primary buttons */
-  #btn-open-calendar, #btn-open-cameras {
+  #btn-open-calendar, #btn-open-cameras, #btn-open-bills {
     font: inherit;
     color: var(--text);
     background-color: var(--accent);
@@ -346,7 +383,8 @@
     cursor: pointer;
   }
   #view-calendar #btn-today,
-  #view-calendar #btn-add-event {
+  #view-calendar #btn-add-event,
+  #view-bills #btn-add-bill {
     background-color: var(--accent);
   }
 
@@ -463,7 +501,7 @@
   #view-calendar .day-event[aria-pressed="true"] {
     background-color: var(--border);
   }
-  #view-calendar button:disabled {
+  #view-calendar button:disabled, #view-bills button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
@@ -476,7 +514,7 @@
   }
 
   /* Remote view: full-screen layer over the home view */
-  #view-cameras {
+  #view-cameras, #view-bills {
     position: fixed;
     inset: 0;
     z-index: 10;
@@ -492,22 +530,22 @@
       "viewer actions";
     gap: 24px;
   }
-  #cameras-header {
+  #cameras-header, #bills-header {
     grid-area: header;
     display: grid;
     grid-template-columns: 1fr auto;
     align-items: center;
   }
-  #cameras-header > * {
+  #cameras-header > *, #bills-header > * {
     grid-column: 1;
     margin: 0;
   }
-  #cameras-header-date {
+  #cameras-header-date, #bills-header-date {
     grid-column: 2;
     grid-row: 1 / span 2;
     color: var(--muted);
   }
-  #viewer-panel, #camera-panel {
+  #viewer-panel, #camera-panel, #bill-panel, #bill-totals {
     background-color: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -560,10 +598,10 @@
   #camera-panel {
     grid-area: cameras;
   }
-  #camera-panel-heading {
+  #camera-panel-heading, #bill-panel-heading, #bill-totals-heading {
     margin-top: 0;
   }
-  #camera-list {
+  #camera-list, #bill-list {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -571,13 +609,13 @@
     flex-direction: column;
     gap: 16px;
   }
-  #cameras-actions {
+  #cameras-actions, #bills-actions {
     grid-area: actions;
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
-  #view-cameras button {
+  #view-cameras button, #view-bills button {
     font: inherit;
     color: var(--text);
     background-color: var(--card);
@@ -587,7 +625,7 @@
     cursor: pointer;
   }
   /* Same shape as an event in the calendar's day panel, colored by status */
-  #view-cameras .camera-item {
+  #view-cameras .camera-item, #view-bills .bill-item {
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -602,8 +640,31 @@
   #view-cameras .camera-item.is-online {
     border-left-color: var(--online);
   }
-  #view-cameras .camera-item[aria-pressed="true"] {
+  #view-bills .bill-item.is-overdue {
+    border-left-color: var(--overdue);
+  }
+  #view-cameras .camera-item[aria-pressed="true"], #view-bills .bill-item[aria-pressed="true"] {
     background-color: var(--border);
+  }
+
+  #view-bills {
+    grid-template-areas:
+      "header header"
+      "bills  totals"
+      "bills  actions";
+  }
+  #bill-panel {
+    grid-area: bills;
+  }
+  #bill-totals {
+    grid-area: totals;
+  }
+  .bill-total-label {
+    margin: 0 0 4px;
+  }
+  .bill-total {
+    margin: 0 0 16px;
+    font-size: 28px;
   }
 
   /* Dialogs */
@@ -622,12 +683,12 @@
   dialog h2 {
     margin: 0 0 20px;
   }
-  #form-add {
+  #form-add, #form-add-bill {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 16px;
   }
-  #form-add h2 {
+  #form-add h2, #form-add-bill h2 {
     grid-column: 1 / -1;
     margin: 0;
   }
@@ -676,22 +737,22 @@
     padding: 10px 16px;
     cursor: pointer;
   }
-  dialog #btn-add-save {
+  dialog #btn-add-save, dialog #btn-bill-save, dialog #btn-pay-confirm {
     background-color: var(--accent);
   }
   dialog #btn-delete-confirm {
     background-color: #b91c1c;
     border-color: #b91c1c;
   }
-  #delete-event-card {
+  #delete-event-card, #pay-bill-card {
     margin-bottom: 20px;
     padding-left: 12px;
     border-left: 4px solid var(--chip, var(--muted));
   }
-  #delete-event-card h3 {
+  #delete-event-card h3, #pay-bill-card h3 {
     margin: 0 0 4px;
   }
-  #delete-event-card p {
+  #delete-event-card p, #pay-bill-card p {
     margin: 2px 0;
     font-size: 14px;
     color: var(--muted);
