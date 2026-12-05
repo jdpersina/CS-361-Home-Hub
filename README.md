@@ -11,10 +11,11 @@ this app, and this app forwards requests to the microservices.
 | Weather Microservice | `Weather-Microservice` | `http://127.0.0.1:5031` |
 | Headlines Microservice | `Headlines-Microservice` | `http://127.0.0.1:5041` |
 | Remote View Microservice | `Remote-View-Microservice` | `http://127.0.0.1:5051`, plus MediaMTX for the video |
+| Recurring Expenses Microservice | `Recurring_Expenses` | `http://127.0.0.1:5009` |
 
 Requires Python 3.10+. Each service runs in its own terminal.
 
-The home screen is laid out for an iPad on its side (landscape, about 1133×744 to 1366×1024): the date, weather, calendar, cameras, and headlines all fit on one screen without scrolling. The headlines card shows as many headlines as fit in it.
+The home screen is laid out for an iPad on its side (landscape, about 1133×744 to 1366×1024): the date, weather, bills, calendar, cameras, and headlines all fit on one screen without scrolling. The headlines and bills cards show as many items as fit in them, so a short screen like the iPad mini shows the week's bill total without the list.
 
 
 
@@ -75,8 +76,20 @@ To try it: `curl http://localhost:5001/api/flights/overhead`
 
 Routes come from the free [adsbdb.com](https://www.adsbdb.com) database, since ADS-B doesn't include them. Airlines reuse flight numbers across legs, so a route is only shown when the aircraft is actually between its two airports; otherwise the banner shows "Route unknown".
 
+adsb.lol allows 500 requests a day from one internet address, and it answers `429` once they're used
+up, until the daily window resets. So the hub reuses each answer for 4 minutes
+(`OVERHEAD_CACHE_SECONDS`), which keeps it to 360 requests a day however many screens are open.
+Restarting the hub clears that cache. If the banner says "Flight tracker unavailable" while the service is
+running, check the quota:
+
+```bash
+curl -sI https://api.adsb.lol/v2/point/40.7128/-74.0060/8 | grep -i ratelimit
+# x-ratelimit-remaining: 0 means it's used up; x-ratelimit-reset is the seconds until it resets
+```
+
 If the Flight Tracker isn't running, this route returns `503` with
-`{"error": "Flight service is unavailable"}`.
+`{"error": "Flight service is unavailable"}`. If adsb.lol can't be reached or has run out of requests, it
+returns `502` with `{"error": "Flight data provider is unavailable"}`.
 
 
 
@@ -193,6 +206,42 @@ service at `127.0.0.1`, those links point at `127.0.0.1` too, which only works i
 computer. To watch from the iPad, set `STREAM_HOST` in `Remote-View-Microservice/.env` to this
 computer's LAN address and restart both MediaMTX and the service.
 
+## Recurring Expenses Microservice setup
+
+The Recurring Expenses Microservice stores bills in `Recurring_Expenses/expenses.sqlite3`, which it
+creates on first launch. No API key is required.
+
+```bash
+cd Recurring_Expenses
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python recurring_expenses.py
+```
+
+The service starts on `http://127.0.0.1:5009`. To check that it's running:
+
+```bash
+curl http://127.0.0.1:5009/expenses
+# [] until a bill is added
+```
+
+With the Recurring Expenses Microservice and the hub both running, the hub exposes:
+
+| Hub route | What it returns |
+|---|---|
+| `GET /api/expenses` | Every bill, soonest due first, as `[{"id", "name", "amount", "billing_frequency", "next_due_date"}]`. `amount` is a string like `"85.40"`. |
+| `POST /api/expenses` | Adds a bill from `{"name", "amount", "frequency", "dueDate"}`, where `frequency` is `weekly`, `monthly`, or `yearly` and `dueDate` is `YYYY-MM-DD`. Returns `201` and the saved bill. |
+| `POST /api/expenses/<id>/payments` | Marks the bill paid for `{"dueDate"}`, its current `next_due_date`, and moves it to its next due date. Returns `201` with the updated `expense`. |
+
+To try it: `curl http://localhost:5001/api/expenses`
+
+The home screen's Bills card shows the total due in the next 7 days (overdue bills included) and the
+soonest bills. "View bills" opens the Bills view, where you can add a bill or mark one paid. The service
+has no undo for a payment, so marking a bill paid asks first. If the service isn't running, these routes
+return `503` with `{"error": "Expenses service is unavailable"}`. Invalid fields return `400` with the
+service's error message, and paying a date other than the bill's next due date returns `409`.
+
 ## Configuration
 
 Settings are read from environment variables. The hub loads them from `Main Program/.env`, which
@@ -206,11 +255,13 @@ is ignored by git so your home's location stays private. `.env.example` is the t
 | `WEATHER_SERVICE_PORT` | — | Weather Microservice port, e.g. `5031` |
 | `HEADLINES_SERVICE_PORT` | — | Headlines Microservice port, e.g. `5041` |
 | `REMOTE_VIEW_SERVICE_PORT` | — | Remote View Microservice port, e.g. `5051` |
+| `EXPENSES_SERVICE_PORT` | — | Recurring Expenses Microservice port, `5009` |
 | `CALENDAR_SERVICE_URL` | required | Calendar Microservice address, e.g. `http://127.0.0.1:${CALENDAR_SERVICE_PORT}` |
 | `FLIGHT_SERVICE_URL` | required | Flight Tracker address, e.g. `http://127.0.0.1:${FLIGHT_SERVICE_PORT}` |
 | `WEATHER_SERVICE_URL` | required | Weather Microservice address, e.g. `http://127.0.0.1:${WEATHER_SERVICE_PORT}` |
 | `HEADLINES_SERVICE_URL` | required | Headlines Microservice address, e.g. `http://127.0.0.1:${HEADLINES_SERVICE_PORT}` |
 | `REMOTE_VIEW_SERVICE_URL` | required | Remote View Microservice address, e.g. `http://127.0.0.1:${REMOTE_VIEW_SERVICE_PORT}` |
+| `EXPENSES_SERVICE_URL` | required | Recurring Expenses Microservice address, e.g. `http://127.0.0.1:${EXPENSES_SERVICE_PORT}` |
 | `REMOTE_VIEW_API_TOKEN` | required | Must match `API_TOKEN` in `Remote-View-Microservice/.env` |
 | `HUB_LATITUDE` | required | Center of the flight search |
 | `HUB_LONGITUDE` | required | Center of the flight search |
@@ -220,7 +271,7 @@ is ignored by git so your home's location stays private. `.env.example` is the t
 
 The hub sends requests to each microservice's `*_SERVICE_URL`. In `.env.example` those URLs are built
 from the `*_SERVICE_PORT` values with `${...}`, so each port only needs to be set once. Each port has to
-match the port set in that microservice's own `app.py`.
+match the port set in that microservice's own `app.py` (`recurring_expenses.py` for Recurring Expenses).
 
 The hub's time zone is Eastern (`HUB_TIMEZONE = "America/New_York"` in `app.py`), which handles the
 switch between EST and EDT automatically.

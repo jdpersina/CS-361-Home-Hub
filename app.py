@@ -6,6 +6,7 @@ from pathlib import Path
 import math
 import os
 import requests
+import time
 
 load_dotenv(Path(__file__).parent / ".env")
 
@@ -24,6 +25,9 @@ HUB_LONGITUDE = float(os.environ["HUB_LONGITUDE"])
 OVERHEAD_LIMIT = 12
 # Ground distance from the hub that counts as overhead, at any altitude.
 OVERHEAD_RADIUS_NM = 8
+# adsb.lol, behind the flight service, allows 500 requests a day from one address. Reusing each
+# answer for 4 minutes keeps the hub to 360 a day, however many screens are open.
+OVERHEAD_CACHE_SECONDS = 240
 EARTH_RADIUS_NM = 3440
 # How far off the straight line between its airports a plane can be before
 # its looked-up route is assumed to belong to a different leg of that flight number.
@@ -43,9 +47,12 @@ HEADLINE_LIMIT = 15
 HEADLINES_TIMEOUT_SECONDS = 5 * len(HEADLINE_TOPICS) + 5
 REMOTE_VIEW_SERVICE_URL = os.environ["REMOTE_VIEW_SERVICE_URL"]
 REMOTE_VIEW_API_TOKEN = os.environ["REMOTE_VIEW_API_TOKEN"]
+EXPENSES_SERVICE_URL = os.environ["EXPENSES_SERVICE_URL"]
 
 # callsign -> route dict, or None when adsbdb doesn't know the callsign
 route_cache = {}
+# The last /api/flights/overhead answer, failures included, and when it was fetched.
+overhead_cache = {"fetched": None, "result": None}
 
 def call_service(name, method, url, timeout=10, **kwargs):
     """
@@ -92,6 +99,12 @@ def remote_view_service(path, **kwargs):
     """
     return call_service("Remote view", "GET", f"{REMOTE_VIEW_SERVICE_URL}{path}",
                         headers={"Authorization": f"Bearer {REMOTE_VIEW_API_TOKEN}"}, **kwargs)
+
+def expenses_service(method, path, **kwargs):
+    """
+    Send a request to the recurring expenses service and return its JSON and status code.
+    """
+    return call_service("Expenses", method, f"{EXPENSES_SERVICE_URL}{path}", **kwargs)
 
 def airport(info):
     return {
@@ -207,6 +220,19 @@ def restore_event(uid):
 def flights_overhead():
     """
     Airborne flights over the hub at any altitude, closest first, for the home screen banner.
+    Asks the flight service at most once every OVERHEAD_CACHE_SECONDS.
+    """
+    now = time.monotonic()
+    fetched = overhead_cache["fetched"]
+    if fetched is None or now - fetched >= OVERHEAD_CACHE_SECONDS:
+        overhead_cache["result"] = overhead_flights()
+        overhead_cache["fetched"] = now
+    body, status = overhead_cache["result"]
+    return jsonify(body), status
+
+def overhead_flights():
+    """
+    Look up the flights overhead and return their JSON and status code.
     """
     result, status = flight_service("/aircraft/near", params={
         "lat": HUB_LATITUDE,
@@ -214,7 +240,7 @@ def flights_overhead():
         "radius": OVERHEAD_RADIUS_NM,
     })
     if status != 200:
-        return jsonify(result), status
+        return result, status
 
     overhead = []
     for a in result["aircraft"]:
@@ -236,7 +262,7 @@ def flights_overhead():
             "origin": public_airport(route["origin"]) if known else None,
             "destination": public_airport(route["destination"]) if known else None,
         })
-    return jsonify({"flights": flights})
+    return {"flights": flights}, 200
 
 ## Weather routes ##
 @app.get("/api/weather")
@@ -280,6 +306,37 @@ def latest_headlines():
 def list_cameras():
     cameras, status = remote_view_service("/api/cameras")
     return jsonify(cameras), status
+
+## Expenses routes ##
+@app.get("/api/expenses")
+def list_expenses():
+    """
+    Every recurring expense, soonest due first.
+    """
+    expenses, status = expenses_service("GET", "/expenses")
+    return jsonify(expenses), status
+
+@app.post("/api/expenses")
+def add_expense():
+    form = request.get_json()
+    expense, status = expenses_service("POST", "/expenses", json={
+        "name": form["name"].strip(),
+        "amount": form["amount"],
+        "billing_frequency": form["frequency"],
+        "next_due_date": form["dueDate"],
+    })
+    return jsonify(expense), status
+
+@app.post("/api/expenses/<int:expense_id>/payments")
+def pay_expense(expense_id):
+    """
+    Record the payment due on dueDate, which moves the expense to its next due date.
+    """
+    form = request.get_json()
+    result, status = expenses_service("POST", f"/expenses/{expense_id}/payments", json={
+        "due_date": form["dueDate"],
+    })
+    return jsonify(result), status
 
 if __name__ == "__main__":
     app.run(debug=True, port=MAIN_PROGRAM_PORT)

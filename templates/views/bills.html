@@ -1,0 +1,28 @@
+<section id="view-bills" aria-labelledby="bills-title" hidden>
+
+  <header id="bills-header">
+    <p>THE PERSINA HOME</p>
+    <h1 id="bills-title">Bills</h1>
+    <p id="bills-header-date"></p>
+  </header>
+
+  <div id="bill-panel">
+    <h2 id="bill-panel-heading">Upcoming</h2>
+    <ul id="bill-list"></ul>
+  </div>
+
+  <div id="bill-totals">
+    <h2 id="bill-totals-heading">Totals</h2>
+    <p class="bill-total-label">Due in the next 7 days</p>
+    <p class="bill-total" id="bills-due-week"></p>
+    <p class="bill-total-label">Average per month</p>
+    <p class="bill-total" id="bills-per-month"></p>
+  </div>
+
+  <div id="bills-actions">
+    <button type="button" id="btn-add-bill">Add bill</button>
+    <button type="button" id="btn-pay-bill" disabled>Mark paid</button>
+    <button type="button" id="btn-bills-home">Back to home</button>
+  </div>
+
+</section>

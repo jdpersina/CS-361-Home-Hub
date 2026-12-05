@@ -14,6 +14,7 @@
     --sarah: #f472b6;
 
     --online: #2dd4bf;  /* camera streaming */
+    --overdue: #f87171; /* bill past its due date */
   }
   [hidden] {
     display: none !important;
@@ -31,14 +32,24 @@
     min-height: calc(100dvh - 64px);
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr);
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto 1fr;
     grid-template-areas:
       "header  header   header"
       "date    calendar headlines"
-      "weather cameras  headlines";
+      "weather cameras  headlines"
+      "bills   cameras  headlines";
     gap: 20px;
     /* room for the flight banner pinned to the bottom */
     padding-bottom: 80px;
+  }
+  /* Shorter screens like the iPad mini need tighter spacing to fit the bills card */
+  @media (max-height: 760px) {
+    #view-home {
+      gap: 16px;
+    }
+    #view-home > article {
+      padding: 20px;
+    }
   }
   #home-header {
     grid-area: header;
@@ -49,7 +60,7 @@
   #home-brand {
     margin-bottom: 4px;
   }
-  #calendar-card, #date-card, #weather-card, #headlines-card, #cameras-card {
+  #calendar-card, #date-card, #weather-card, #headlines-card, #cameras-card, #bills-card {
     background-color: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -95,25 +106,45 @@
     }
 
   }
+  /* Temperature beside the high, low, and precipitation, leaving room for the bills card below */
   #weather-card {
     grid-area: weather;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-areas:
+      "heading heading"
+      "temp    place"
+      "temp    high-low"
+      "temp    precip";
+    column-gap: 20px;
+    align-content: start;
 
     #weather-card-heading {
+        grid-area: heading;
         margin: 0 0 4px;
     }
     p {
         margin: 0;
+    }
+    #weather-place {
+        grid-area: place;
+        align-self: end;
     }
     #weather-place, #weather-precip {
         font-size: 14px;
         color: var(--muted);
     }
     #weather-temp {
+        grid-area: temp;
+        align-self: center;
         font-size: 56px;
-        margin: 8px 0 4px;
     }
     #weather-high-low {
-        margin-bottom: 8px;
+        grid-area: high-low;
+    }
+    #weather-precip {
+        grid-area: precip;
+        align-self: start;
     }
   }
 
@@ -127,7 +158,7 @@
     display: flex;
     flex-direction: column;
   }
-  #headlines-card, #cameras-card {
+  #headlines-card, #cameras-card, #bills-card {
     h2 {
         margin: 0 0 4px;
     }
@@ -202,8 +233,55 @@
     align-self: flex-start;
   }
 
+  /* Fills the space left under the weather. The list takes what the heading
+     and button leave, showing as many bills as fit. */
+  #bills-card {
+    grid-area: bills;
+    display: flex;
+    flex-direction: column;
+
+    > p {
+        margin-bottom: 12px;
+    }
+  }
+  #bills-card #bill-summary {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .bill-summary-item {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 12px;
+  }
+  .bill-summary-item .bill-due {
+    grid-column: 1 / -1;
+  }
+  .bill-name, .bill-total {
+    font-weight: 600;
+  }
+  .bill-amount, .bill-due {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .bill-summary-item .bill-amount {
+    font-size: inherit;
+    color: var(--text);
+  }
+  .is-overdue .bill-due {
+    color: var(--overdue);
+  }
+  #btn-open-bills {
+    margin-top: auto;
+    align-self: flex-start;
+  }
+
   /* Home card buttons match the calendar's primary buttons */
-  #btn-open-calendar, #btn-open-cameras {
+  #btn-open-calendar, #btn-open-cameras, #btn-open-bills {
     font: inherit;
     color: var(--text);
     background-color: var(--accent);
@@ -606,6 +684,114 @@
     background-color: var(--border);
   }
 
+  /* Bills view: full-screen layer over the home view */
+  #view-bills {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    overflow-y: auto;
+    padding: 40px;
+    background-color: var(--bg);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      "header header"
+      "bills  totals"
+      "bills  actions";
+    gap: 24px;
+  }
+  #bills-header {
+    grid-area: header;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  #bills-header > * {
+    grid-column: 1;
+    margin: 0;
+  }
+  #bills-header-date {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    color: var(--muted);
+  }
+  #bill-panel, #bill-totals {
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+  }
+  #bill-panel {
+    grid-area: bills;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  #bill-panel-heading, #bill-totals-heading {
+    margin-top: 0;
+  }
+  #bill-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  #bill-totals {
+    grid-area: totals;
+  }
+  .bill-total-label {
+    margin: 0 0 4px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .bill-total {
+    margin: 0 0 16px;
+    font-size: 28px;
+  }
+  #bills-actions {
+    grid-area: actions;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #view-bills button {
+    font: inherit;
+    color: var(--text);
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 16px;
+    cursor: pointer;
+  }
+  #view-bills #btn-add-bill {
+    background-color: var(--accent);
+  }
+  #view-bills button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  /* Same shape as an event in the calendar's day panel, red when overdue */
+  #view-bills .bill-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 12px;
+    text-align: left;
+    border: none;
+    border-left: 4px solid var(--border);
+    border-radius: 0 12px 12px 0;
+    background-color: transparent;
+  }
+  #view-bills .bill-item.is-overdue {
+    border-left-color: var(--overdue);
+  }
+  #view-bills .bill-item[aria-pressed="true"] {
+    background-color: var(--border);
+  }
+
   /* Dialogs */
   dialog {
     width: min(600px, calc(100vw - 48px));
@@ -622,12 +808,12 @@
   dialog h2 {
     margin: 0 0 20px;
   }
-  #form-add {
+  #form-add, #form-add-bill {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 16px;
   }
-  #form-add h2 {
+  #form-add h2, #form-add-bill h2 {
     grid-column: 1 / -1;
     margin: 0;
   }
@@ -676,22 +862,28 @@
     padding: 10px 16px;
     cursor: pointer;
   }
-  dialog #btn-add-save {
+  dialog #btn-add-save, dialog #btn-bill-save, dialog #btn-pay-confirm {
     background-color: var(--accent);
   }
   dialog #btn-delete-confirm {
     background-color: #b91c1c;
     border-color: #b91c1c;
   }
-  #delete-event-card {
+  #delete-event-card, #pay-bill-card {
     margin-bottom: 20px;
     padding-left: 12px;
     border-left: 4px solid var(--chip, var(--muted));
   }
-  #delete-event-card h3 {
+  #pay-bill-card.is-overdue {
+    border-left-color: var(--overdue);
+  }
+  #pay-bill-card.is-overdue #pay-bill-due {
+    color: var(--overdue);
+  }
+  #delete-event-card h3, #pay-bill-card h3 {
     margin: 0 0 4px;
   }
-  #delete-event-card p {
+  #delete-event-card p, #pay-bill-card p {
     margin: 2px 0;
     font-size: 14px;
     color: var(--muted);
@@ -718,7 +910,7 @@
     padding: 10px 16px;
   }
 
-  /* Undo toast, above the calendar layer and the flight banner */
+  /* Undo and message toast, above the calendar layer and the flight banner */
   #toast {
     position: fixed;
     left: 50%;
